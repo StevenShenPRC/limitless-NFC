@@ -22,14 +22,15 @@
    - Compose UI：`CardsScreen`、`CardEditorScreen`、`DiagnosticsScreen`、`ToolsScreen`。
    - CI 配置：`.github/workflows/build-and-test.yml`。
 
-## 2. 本次已通过的验证与当前环境限制
-- **已验证通过**：
-  - 在本地 JDK 17 + Gradle 9.8.2 (`-Plimitless.jvmOnly=true --offline`) 下执行 `:nfc-protocol:test`，**4 个测试套件共 15 个单元测试全部 PASSED（0 跳过、0 失败）**，包括 `CardPresetsAndSerializationTest` (1)、`NciTlvCompilerTest` (6，含 248B 安全分片、变长重写、NCI 2.0 18B 嵌入式 PMm、`0xA002` 2B 扩展 Tag 消歧及畸形流安全透传)、`NfcATypeSpecTest` (5) 与 `NfcBFOtherSpecTest` (3)。
-- **当前环境限制与待在有 SDK 设备上执行的步骤**：
-  - 当前开发机没有配置本地 Android SDK 36 / Android NDK 及 GCC C11 编译器；因此：
-    1. `:app:assembleDebug` 需要在已安装 Android SDK 36 + NDK 的开发机上配置 `local.properties`（或直接推送到 GitHub 触发 `.github/workflows/build-and-test.yml`）完成 APK 编译。
-    2. Native C 测试套件 (`tlv_engine_test.c`、`elf_lookup_test.c`) 需在 Linux/macOS/Android NDK 环境下执行 `cc -std=c11 -Wall -Wextra -Werror` 验证。
-    3. 实机验证需安装调试版 APK 至已启用 LSPosed 的手机，勾选作用域 `com.android.nfc` 后重启 NFC 服务并测试 NFC 读卡器识别与「NCI 诊断」页面快照输出。
+## 2. 本次已通过的验证与 GitHub Actions CI 状态
+- **GitHub 远程仓库**：`https://github.com/StevenShenPRC/limitless-NFC`（分支 `main`）
+- **GitHub Actions 自动构建（Run #5，全部绿灯 `success`）**：
+  - Workflow Run：`https://github.com/StevenShenPRC/limitless-NFC/actions/runs/48078202532`
+  - `Protocol Kernel JVM Unit Tests`：通过（4 个测试套件共 15 个单元测试全部 PASS）
+  - `Native C11 Engine & ELF Lookup Host Tests`：通过（`tlv_engine_test` 与 `elf_lookup_test` 使用 `cc -std=c11 -Wall -Wextra -Werror` 编译通过并全部校验通过）
+  - `Build Android Xposed Module APK`：通过（`compileSdk 37.2` + NDK CMake `liblimitless_nci.so` + `./gradlew :app:assembleDebug` 成功生成产物 `limitless-nfc-debug-apk`，大小 `20,482,014` 字节）
+- **实机待测步骤**：
+  - 从上述 Actions Run 下载 `limitless-nfc-debug-apk` 安装到 Android 12+ (`arm64-v8a`) + Root + LSPosed (`libxposed` API 102) 手机，勾选作用域 `com.android.nfc` 后重启 NFC 服务并验证读卡器识别与「NCI 诊断」页面快照输出。
 
 ## 3. 架构约定提醒
 - 任何对 `NciTlvCompiler.compileBinaryConfig()` 的二进制字段修改，**必须同步修改** `app/src/main/jni/tlv_engine.c` 的 `lnfc_config_parse()` 与 `tlv_engine_test.c`；对 `LimitlessNfcModule.kt` JNI 方法签名的任何修改，**必须同步修改** `bridge.c` 中的 `g_native_methods[]` 表。
