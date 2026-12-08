@@ -20,7 +20,12 @@ val debugName = "$releaseName-debug"
 
 android {
     namespace = "com.limitless.nfc"
-    compileSdk = 37
+
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.limitless.nfc"
