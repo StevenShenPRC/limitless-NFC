@@ -1,0 +1,5 @@
+# 复制此文件为 local.properties 并填写本机 Android SDK 路径
+# sdk.dir=C\:\\Users\\YourName\\AppData\\Local\\Android\\Sdk
+# ndk.dir=C\:\\Users\\YourName\\AppData\\Local\\Android\\Sdk\\ndk\\28.0.13004108
+limitless.ver.major=1
+limitless.ver.minor=0

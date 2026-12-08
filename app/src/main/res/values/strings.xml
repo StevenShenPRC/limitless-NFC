@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Limitless NFC</string>
+    <string name="mod_desc">全协议 NFC 卡片参数自定义模拟模块（UID/SAK/厂商码/ATS/ATQA/NFC-B/NFC-F/NCI TLV）</string>
+</resources>

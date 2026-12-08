@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <uses-feature android:name="android.hardware.nfc" android:required="true" />
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc.hcef" android:required="false" />
+
+    <application
+        android:name=".LimitlessNfcApp"
+        android:allowBackup="true"
+        android:description="@string/mod_desc"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LimitlessNfc">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.TAG_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.TECH_DISCOVERED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.action.TECH_DISCOVERED"
+                android:resource="@xml/nfc_tech_filter" />
+        </activity>
+
+        <!-- HCE-A (ISO-DEP / ISO 7816-4 APDU 应答服务) -->
+        <service
+            android:name=".nfc.LimitlessApduService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/apdu_service" />
+        </service>
+
+        <!-- HCE-F (NFC-F / FeliCa 读写指令应答服务) -->
+        <service
+            android:name=".nfc.LimitlessNfcFService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_NFCF_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_nfcf_service"
+                android:resource="@xml/hce_f_service" />
+        </service>
+
+        <!-- 接收 com.android.nfc 进程发来的 Hook 状态与 NCI 快照广播（通过 UID 校验 Nonce 认证） -->
+        <receiver
+            android:name=".xposed.NfcHookReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.limitless.nfc.ACTION_NFC_HOOKED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 跨进程配置提供者，向 com.android.nfc 暴露当前激活卡的 LNFC 二进制配置与调试日志等级 -->
+        <provider
+            android:name=".system.LimitlessConfigProvider"
+            android:authorities="com.limitless.nfc.configprovider"
+            android:exported="true" />
+
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposedminversion" android:value="102" />
+    </application>
+</manifest>
