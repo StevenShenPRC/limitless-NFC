@@ -531,7 +531,6 @@ object UniversalTagReader {
         if (uid.size < 8) return
         runCatching {
             nfcV.connect()
-            nfcV.timeout = 800
 
             // Get System Information (0x2B, Addressed flag 0x22)
             val sysCmd = byteArrayOf(0x22, 0x2B) + uid

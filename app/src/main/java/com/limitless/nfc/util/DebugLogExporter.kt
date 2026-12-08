@@ -173,7 +173,10 @@ object DebugLogExporter {
         appendLine()
         appendLine("--- TLV 条目明细 ---")
         NciTlvCompiler.collectTlvEntries(active).forEachIndexed { idx, e ->
-            appendLine("[$idx] tag=0x${HexUtils.bytesToHex(e.tag)} len=${e.value.size} val=${HexUtils.bytesToHex(e.value)} | ${e.description}")
+            appendLine(
+                "[$idx] tag=0x${e.tagHex} len=${e.value.size} val=${HexUtils.bytesToHex(e.value)} " +
+                    "| intercept=${e.applyOnIntercept} preDiscover=${e.pushBeforeDiscover} pmm8=${e.isPmm8Byte}"
+            )
         }
     }
 
