@@ -111,7 +111,8 @@ data class NfcCardProfile(
     val discoveryPolicy: DiscoveryPolicy = DiscoveryPolicy(),
     val routingPolicy: RoutingPolicy = RoutingPolicy(),
     val rawTlvOverrides: List<RawTlvOverride> = emptyList(),
-    val hostApduConfig: HostApduConfig = HostApduConfig()
+    val hostApduConfig: HostApduConfig = HostApduConfig(),
+    val memoryDump: CardMemoryDump? = null
 ) {
     fun validate(): ProfileValidationResult {
         val issues = mutableListOf<ValidationIssue>()

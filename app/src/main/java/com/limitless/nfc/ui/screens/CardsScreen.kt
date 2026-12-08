@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.limitless.nfc.protocol.CardPresets
 import com.limitless.nfc.protocol.NfcCardProfile
+import com.limitless.nfc.ui.components.PhysicalCardReadDialog
 import com.limitless.nfc.xposed.FrameworkStatus
 import com.limitless.nfc.xposed.LimitlessNfcModule
 import java.util.UUID
@@ -58,10 +59,12 @@ fun CardsScreen(
     onDuplicate: (NfcCardProfile) -> Unit,
     onAddPreset: (NfcCardProfile) -> Unit,
     onExportJson: () -> String,
-    onImportJson: (String) -> Unit
+    onImportJson: (String) -> Unit,
+    onReaderModeActiveChange: (Boolean) -> Unit = {}
 ) {
     var showPresetsDialog by remember { mutableStateOf(false) }
     var showJsonDialog by remember { mutableStateOf(false) }
+    var showReadDialog by remember { mutableStateOf(false) }
     var jsonInput by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -87,6 +90,9 @@ fun CardsScreen(
                 }) {
                     Text("新建卡片")
                 }
+                FilledTonalButton(onClick = { showReadDialog = true }) {
+                    Text("读取已有卡片")
+                }
                 FilledTonalButton(onClick = { showPresetsDialog = true }) {
                     Text("从规范预设创建 (${CardPresets.all.size})")
                 }
@@ -98,7 +104,7 @@ fun CardsScreen(
                 }
             }
             Text(
-                text = "提示：开启 NFC 并停留在应用内将物理卡贴近手机背面，可直接读取 UID/ATQA/SAK/ATS/厂商码/IDm/PMm 并一键生成卡片。",
+                text = "提示：点击「读取已有卡片」可直接贴卡抓取参数与 MIFARE 扇区（支持自定义密钥或忽略加密扇区），也可停留在应用内直接贴卡快捷导入。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp)
@@ -227,6 +233,15 @@ fun CardsScreen(
         )
     }
 
+    if (showReadDialog) {
+        PhysicalCardReadDialog(
+            activity = activity,
+            onDismiss = { showReadDialog = false },
+            onImportProfile = { imported -> onEdit(imported) },
+            onReaderModeActiveChange = onReaderModeActiveChange
+        )
+    }
+
     if (showJsonDialog) {
         AlertDialog(
             onDismissRequest = { showJsonDialog = false },
@@ -266,7 +281,7 @@ private fun StatusBannerCard(
         FrameworkStatus.NEEDS_NFC_RESTART ->
             "等待 NFC 服务重启 ($frameworkName)" to "模块已启用，请前往「诊断」页执行 Root 重启 NFC 使钩子注入生效"
         FrameworkStatus.ACTIVE ->
-            "LSPosed 已就绪 ($frameworkName) · Native NCI 钩子 $installedCount/5 已挂载" to
+            "LSPosed 已就绪 ($frameworkName) · Native NCI 钩子 $installedCount/${hookStates.size.coerceAtLeast(4)} 已挂载" to
                 "支持自定义 UID / ATQA / SAK / ATS / 厂商码 / NFC-B / NFC-F PMm / 路由"
     }
     Card(

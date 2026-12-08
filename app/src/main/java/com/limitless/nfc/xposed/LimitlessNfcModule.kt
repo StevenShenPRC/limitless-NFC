@@ -17,6 +17,10 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Method
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Limitless NFC LSPosed 模块入口（基于 libxposed API 102 + DexKit + ShadowHook）。
@@ -73,13 +77,39 @@ class LimitlessNfcModule : XposedModule() {
     @Volatile
     private var applyRoutingMethod: Method? = null
 
+    @Volatile
+    private var nfcClassLoader: ClassLoader? = null
+
+    private val hotReloadExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val traceLock = Any()
+    private val traceBuffer = ArrayDeque<String>(80)
+    private val traceFmt = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    }
+
+    private fun trace(msg: String) {
+        Log.i(TAG, msg)
+        val ts = traceFmt.get()?.format(Date()) ?: "--:--:--.---"
+        synchronized(traceLock) {
+            if (traceBuffer.size >= 80) traceBuffer.removeFirst()
+            traceBuffer.addLast("[$ts] $msg")
+        }
+    }
+
+    private fun dumpTrace(): String = synchronized(traceLock) {
+        traceBuffer.joinToString("\n")
+    }
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         Log.i(TAG, "Loaded in process=${param.processName}")
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
         if (param.packageName != TARGET_NFC_PKG) return
-        Log.i(TAG, "Attached to $TARGET_NFC_PKG pid=${android.os.Process.myPid()}")
+        nfcClassLoader = param.defaultClassLoader
+        trace("Attached to $TARGET_NFC_PKG pid=${android.os.Process.myPid()}")
 
         hookNfcFValidation(param)
         val resolved = resolveHooksWithDexKit(param)
@@ -87,6 +117,12 @@ class LimitlessNfcModule : XposedModule() {
         hookEntryPoints(resolved?.entryOnCreateMethods.orEmpty())
         captureNfcServiceForHotReload(resolved?.applyRoutingMethods.orEmpty())
         hookMiuiSwipePopup()
+
+        // 若 NfcApplication 已在 onPackageLoaded 之前完成 onCreate，立即补挂 Receiver 并同步一次状态
+        nfcContext()?.let { ctx ->
+            registerReceivers(ctx)
+            syncConfigAndPushBroadcast(ctx)
+        }
     }
 
     private fun resolveHooksWithDexKit(param: PackageLoadedParam): ResolvedHooks? {
@@ -122,21 +158,31 @@ class LimitlessNfcModule : XposedModule() {
                     }
                 }.mapNotNull { runCatching { it.getMethodInstance(param.defaultClassLoader) }.getOrNull() }
 
-                val applyRouting = bridge.findMethod {
+                val applyRouting1 = bridge.findMethod {
                     matcher {
                         name = "applyRouting"
                         paramTypes("boolean")
                     }
                 }.mapNotNull { runCatching { it.getMethodInstance(param.defaultClassLoader) }.getOrNull() }
 
+                val applyRouting2 = bridge.findMethod {
+                    matcher {
+                        name = "applyRouting"
+                        paramTypes("boolean", "boolean")
+                    }
+                }.mapNotNull { runCatching { it.getMethodInstance(param.defaultClassLoader) }.getOrNull() }
+
+                val routingAll = (applyRouting1 + applyRouting2).distinct()
+                trace("DexKit resolved: fg=${fgMethods.size} entry=${appOnCreate.size + nfcSvcOnCreate.size} applyRouting=${routingAll.size}")
+
                 ResolvedHooks(
                     isInForegroundMethods = fgMethods,
                     entryOnCreateMethods = (appOnCreate + nfcSvcOnCreate).distinct(),
-                    applyRoutingMethods = applyRouting
+                    applyRoutingMethods = routingAll
                 )
             }
         }.onFailure { e ->
-            Log.w(TAG, "DexKit scan failed: ${e.message}")
+            trace("DexKit scan failed: ${e.message}")
         }.getOrNull()
     }
 
@@ -146,7 +192,9 @@ class LimitlessNfcModule : XposedModule() {
             val cls = Class.forName(NfcFCardEmulation::class.java.name, false, param.defaultClassLoader)
             hook(cls.getDeclaredMethod("isValidSystemCode", String::class.java)).intercept { chain ->
                 Log.d(TAG, "isValidSystemCode(${chain.args.firstOrNull()}) -> true")
-                syncConfigAndPushBroadcast(nfcContext())
+                val ctx = nfcContext()
+                registerReceivers(ctx)
+                syncConfigAndPushBroadcast(ctx)
                 true
             }
             hook(cls.getDeclaredMethod("isValidNfcid2", String::class.java)).intercept { chain ->
@@ -154,7 +202,7 @@ class LimitlessNfcModule : XposedModule() {
                 true
             }
         }.onFailure { e ->
-            Log.e(TAG, "Validation hook failed: ${e.message}")
+            trace("Validation hook failed: ${e.message}")
         }
     }
 
@@ -190,16 +238,54 @@ class LimitlessNfcModule : XposedModule() {
         }
     }
 
-    /** 捕获 NfcService 实例及 applyRouting(boolean) 方法，支持免重启热应用全部射频参数。 */
+    /** 捕获 NfcService 实例及 applyRouting 方法，支持免重启热应用全部射频参数。 */
     private fun captureNfcServiceForHotReload(methods: List<Method>) {
         for (method in methods) {
             runCatching {
                 hook(method).intercept { chain ->
                     if (chain.thisObject != null) {
+                        if (nfcServiceInstance == null) {
+                            trace("Captured NfcService instance via ${method.declaringClass.simpleName}.${method.name}(${method.parameterCount})")
+                        }
                         nfcServiceInstance = chain.thisObject
                         applyRoutingMethod = method.apply { isAccessible = true }
                     }
                     chain.proceed()
+                }
+            }
+        }
+    }
+
+    /** 主动反射 NfcService.getInstance()/sService，兜底未触发过 applyRouting 拦截时的热重载。 */
+    private fun tryResolveNfcServiceDirect() {
+        if (nfcServiceInstance != null && applyRoutingMethod != null) return
+        val cl = nfcClassLoader ?: nfcContext()?.classLoader ?: return
+        runCatching {
+            val svcCls = Class.forName("com.android.nfc.NfcService", false, cl)
+            if (nfcServiceInstance == null) {
+                val inst = runCatching {
+                    svcCls.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
+                }.getOrNull() ?: runCatching {
+                    svcCls.getDeclaredField("sService").apply { isAccessible = true }.get(null)
+                }.getOrNull()
+                if (inst != null) {
+                    nfcServiceInstance = inst
+                    trace("Resolved NfcService via direct reflection")
+                }
+            }
+            if (applyRoutingMethod == null) {
+                val m = runCatching {
+                    svcCls.getDeclaredMethod("applyRouting", Boolean::class.javaPrimitiveType)
+                }.getOrNull() ?: runCatching {
+                    svcCls.getDeclaredMethod(
+                        "applyRouting",
+                        Boolean::class.javaPrimitiveType,
+                        Boolean::class.javaPrimitiveType
+                    )
+                }.getOrNull()
+                if (m != null) {
+                    applyRoutingMethod = m.apply { isAccessible = true }
+                    trace("Resolved NfcService.applyRouting(${m.parameterCount}) via direct reflection")
                 }
             }
         }
@@ -216,7 +302,7 @@ class LimitlessNfcModule : XposedModule() {
                     intent?.`package` == MIUI_TSM_PKG &&
                     intent.getStringExtra("event_source") == "key_rf_on"
                 ) {
-                    Log.i(TAG, "Dropped OEM swipe-card popup while custom card active")
+                    trace("Dropped OEM swipe-card popup while custom card active")
                     null
                 } else {
                     chain.proceed()
@@ -228,52 +314,77 @@ class LimitlessNfcModule : XposedModule() {
     }
 
     private fun registerReceivers(ctx: Context?) {
-        val context = ctx ?: return
+        val context = ctx?.applicationContext ?: ctx ?: return
         if (receiverRegistered) return
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                when (intent.action) {
-                    ACTION_CONFIG_UPDATED -> syncConfigAndPushBroadcast(c)
-                    ACTION_FORCE_REAPPLY -> {
-                        syncConfigAndPushBroadcast(c)
-                        triggerApplyRoutingHotReload()
+        synchronized(this) {
+            if (receiverRegistered) return
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, intent: Intent) {
+                    trace("Broadcast received: ${intent.action}")
+                    when (intent.action) {
+                        ACTION_CONFIG_UPDATED -> syncConfigAndPushBroadcast(c)
+                        ACTION_FORCE_REAPPLY -> {
+                            syncConfigAndPushBroadcast(c)
+                            triggerApplyRoutingHotReload(c)
+                        }
                     }
                 }
             }
-        }
-        runCatching {
-            val filter = IntentFilter().apply {
-                addAction(ACTION_CONFIG_UPDATED)
-                addAction(ACTION_FORCE_REAPPLY)
+            runCatching {
+                val filter = IntentFilter().apply {
+                    addAction(ACTION_CONFIG_UPDATED)
+                    addAction(ACTION_FORCE_REAPPLY)
+                }
+                if (Build.VERSION.SDK_INT >= 33) {
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    context.registerReceiver(receiver, filter)
+                }
+                receiverRegistered = true
+                trace("Registered config BroadcastReceiver in ${context.packageName}")
+            }.onFailure { e ->
+                trace("Cannot register config receiver: ${e.message}")
             }
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(receiver, filter)
-            }
-            receiverRegistered = true
-        }.onFailure { e ->
-            Log.w(TAG, "Cannot register config receiver: ${e.message}")
         }
     }
 
-    private fun triggerApplyRoutingHotReload() {
-        val svc = nfcServiceInstance ?: return
-        val method = applyRoutingMethod ?: return
-        runCatching {
-            method.invoke(svc, true)
-            Log.i(TAG, "Triggered NfcService.applyRouting(true) hot reload")
-        }.onFailure { e ->
-            Log.w(TAG, "Hot reload applyRouting(true) failed: ${e.message}")
+    private fun triggerApplyRoutingHotReload(ctx: Context) {
+        hotReloadExecutor.execute {
+            tryResolveNfcServiceDirect()
+            val svc = nfcServiceInstance
+            val method = applyRoutingMethod
+            if (svc == null || method == null) {
+                trace("Hot reload skipped: svc=${svc != null}, method=${method != null}")
+                return@execute
+            }
+            runCatching {
+                when (method.parameterCount) {
+                    1 -> method.invoke(svc, true)
+                    2 -> method.invoke(svc, true, false)
+                    else -> method.invoke(svc)
+                }
+                trace("Triggered NfcService.applyRouting(${method.parameterCount}) hot reload")
+            }.onFailure { e ->
+                trace("Hot reload applyRouting failed: ${e.cause?.message ?: e.message}")
+            }
+            // 等待 NfcService 异步调度到 NCI 层后再次刷新快照给 UI
+            mainHandler.postDelayed({
+                val states = runCatching { nativeGetHookStates() }.getOrDefault(IntArray(4))
+                val snap = runCatching { nativeGetDiagSnapshot() }.getOrNull()
+                val nLogs = runCatching { nativeGetNativeLogs() }.getOrNull()
+                sendStatusBroadcast(ctx, states, snap, nLogs)
+            }, 300L)
         }
     }
 
     @Synchronized
     private fun syncConfigAndPushBroadcast(ctx: Context?) {
         val context = ctx ?: return
+        registerReceivers(context)
+
         if (!ensureNativeInjected()) {
-            sendStatusBroadcast(context, intArrayOf(HookState.JNI_UNAVAILABLE.code, 0, 0, 0, 0), null)
+            sendStatusBroadcast(context, intArrayOf(HookState.JNI_UNAVAILABLE.code, 0, 0, 0), null, null)
             return
         }
 
@@ -281,6 +392,9 @@ class LimitlessNfcModule : XposedModule() {
         runCatching { nativeSetLogLevel(logLevel) }
 
         blockOemPopup = queryInt(context, "block_oem_popup", 1) == 1
+        val preDiscoverInject = queryInt(context, "pre_discover_inject", 1) == 1
+        val routingRewrite = queryInt(context, "routing_rewrite", 1) == 1
+        runCatching { nativeSetFeatureFlags(preDiscoverInject, routingRewrite) }
 
         val blobB64 = queryString(context, "config_blob")
         val blobBytes = if (!blobB64.isNullOrBlank()) {
@@ -289,12 +403,15 @@ class LimitlessNfcModule : XposedModule() {
             null
         }
         configActive = blobBytes != null && blobBytes.size >= 16 && (blobBytes[5].toInt() and 0x01) != 0
-        runCatching { nativeUpdateConfig(blobBytes) }
+        val cfgOk = runCatching { nativeUpdateConfig(blobBytes) }.getOrDefault(false)
+        trace("Synced config: blobLen=${blobBytes?.size ?: 0} active=$configActive ok=$cfgOk preInject=$preDiscoverInject routeHook=$routingRewrite")
 
         runCatching { nativeInitHooks() }
-        val states = runCatching { nativeGetHookStates() }.getOrDefault(IntArray(5))
+        tryResolveNfcServiceDirect()
+        val states = runCatching { nativeGetHookStates() }.getOrDefault(IntArray(4))
         val snap = runCatching { nativeGetDiagSnapshot() }.getOrNull()
-        sendStatusBroadcast(context, states, snap)
+        val nLogs = runCatching { nativeGetNativeLogs() }.getOrNull()
+        sendStatusBroadcast(context, states, snap, nLogs)
     }
 
     private fun ensureNativeInjected(): Boolean {
@@ -305,8 +422,12 @@ class LimitlessNfcModule : XposedModule() {
         return true
     }
 
-    private fun sendStatusBroadcast(ctx: Context, states: IntArray, diagSnap: String?) {
-        val token = queryString(ctx, "nonce") ?: return
+    private fun sendStatusBroadcast(ctx: Context, states: IntArray, diagSnap: String?, nativeLogs: String?) {
+        val token = queryString(ctx, "nonce")
+        if (token == null) {
+            trace("queryString(nonce) returned null; LimitlessConfigProvider unreachable")
+            return
+        }
         runCatching {
             ctx.sendBroadcast(
                 Intent(ACTION_NFC_HOOKED)
@@ -314,8 +435,12 @@ class LimitlessNfcModule : XposedModule() {
                     .putExtra("hook_states", states)
                     .putExtra("diag_snapshot", diagSnap)
                     .putExtra("hot_reload_ready", nfcServiceInstance != null && applyRoutingMethod != null)
+                    .putExtra("native_logs", nativeLogs)
+                    .putExtra("xposed_trace", dumpTrace())
                     .putExtra("token", token)
             )
+        }.onFailure { e ->
+            trace("sendStatusBroadcast failed: ${e.message}")
         }
     }
 
@@ -323,12 +448,16 @@ class LimitlessNfcModule : XposedModule() {
         ctx.contentResolver.query(
             Uri.parse("content://$PROVIDER_AUTHORITY/$path"), null, null, null, null
         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.onFailure { e ->
+        Log.w(TAG, "Provider queryString($path) failed: ${e.message}")
     }.getOrNull()
 
     private fun queryInt(ctx: Context, path: String, defaultValue: Int): Int = runCatching {
         ctx.contentResolver.query(
             Uri.parse("content://$PROVIDER_AUTHORITY/$path"), null, null, null, null
         )?.use { c -> if (c.moveToFirst()) c.getInt(0) else defaultValue } ?: defaultValue
+    }.onFailure { e ->
+        Log.w(TAG, "Provider queryInt($path) failed: ${e.message}")
     }.getOrDefault(defaultValue)
 
     private fun nfcContext(): Context? = runCatching {
@@ -361,19 +490,21 @@ class LimitlessNfcModule : XposedModule() {
             }
             if (runCatching { System.load(path) }.isSuccess) return true
         }
-        Log.e(TAG, "Failed to load $soName from module APK/nativeDir")
+        trace("Failed to load $soName from module APK/nativeDir")
         return false
     }
 
     @Suppress("unused")
     private fun onNativeHookState(code: Int) {
-        Log.i(TAG, "Native hook state transition -> ${HookState.fromCode(code)}")
-        Handler(Looper.getMainLooper()).post { syncConfigAndPushBroadcast(nfcContext()) }
+        trace("Native hook state transition -> ${HookState.fromCode(code)}")
+        mainHandler.post { syncConfigAndPushBroadcast(nfcContext()) }
     }
 
     private external fun nativeInitHooks(): Int
     private external fun nativeUpdateConfig(configBytes: ByteArray?): Boolean
     private external fun nativeSetLogLevel(level: Int)
+    private external fun nativeSetFeatureFlags(preDiscoverInject: Boolean, routingRewrite: Boolean)
     private external fun nativeGetHookStates(): IntArray
     private external fun nativeGetDiagSnapshot(): String?
+    private external fun nativeGetNativeLogs(): String?
 }

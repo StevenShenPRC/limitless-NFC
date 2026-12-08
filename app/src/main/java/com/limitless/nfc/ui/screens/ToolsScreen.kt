@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.limitless.nfc.BuildConfig
 import com.limitless.nfc.protocol.HexUtils
 import com.limitless.nfc.protocol.ManufacturerRegistry
 
@@ -34,8 +36,13 @@ import com.limitless.nfc.protocol.ManufacturerRegistry
 fun ToolsScreen(
     logLevel: Int,
     blockOemPopup: Boolean,
+    preDiscoverInject: Boolean,
+    routingRewrite: Boolean,
     onChangeLogLevel: (Int) -> Unit,
-    onChangeBlockOemPopup: (Boolean) -> Unit
+    onChangeBlockOemPopup: (Boolean) -> Unit,
+    onChangePreDiscoverInject: (Boolean) -> Unit,
+    onChangeRoutingRewrite: (Boolean) -> Unit,
+    onExportDebugLogs: () -> Unit
 ) {
     var crcInput by remember { mutableStateOf("9320") }
     var mfgQuery by remember { mutableStateOf("") }
@@ -69,6 +76,28 @@ fun ToolsScreen(
                         }
                         Switch(checked = blockOemPopup, onCheckedChange = onChangeBlockOemPopup)
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("RF_DISCOVER 前置全参主动注入", fontWeight = FontWeight.Medium)
+                            Text("在 NFCC 每次启动发现前主动分片下发全部自定义 TLV 参数", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = preDiscoverInject, onCheckedChange = onChangePreDiscoverInject)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Listen 路由强转 DH (绕过 SE/eSE 抢占)", fontWeight = FontWeight.Medium)
+                            Text("改写 RF_SET_LISTEN_MODE_ROUTING 中的技术与协议路由至 Host(0x00)", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = routingRewrite, onCheckedChange = onChangeRoutingRewrite)
+                    }
                     Text("Native NCI 日志等级", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0 to "关闭", 1 to "错误", 3 to "信息", 4 to "调试").forEach { (lv, name) ->
@@ -77,6 +106,26 @@ fun ToolsScreen(
                                 onClick = { onChangeLogLevel(lv) },
                                 label = { Text(name) }
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Debug 全量诊断日志导出", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "仅在 Debug 构建中显示：一键导出包含设备环境、LNFC Hex、应用环形日志、HCE 抓包、Native C 日志、Xposed 跟踪、logcat（含 crash）与 dumpsys nfc 的 ZIP 诊断包。",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = onExportDebugLogs) {
+                            Text("导出完整诊断 ZIP 包")
                         }
                     }
                 }

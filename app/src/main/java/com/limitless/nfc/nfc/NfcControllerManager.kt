@@ -8,11 +8,11 @@ import android.nfc.NfcAdapter
 import android.nfc.cardemulation.NfcFCardEmulation
 import android.os.Build
 import android.util.Base64
-import android.util.Log
 import com.limitless.nfc.protocol.HexUtils
 import com.limitless.nfc.protocol.NciTlvCompiler
 import com.limitless.nfc.protocol.NfcCardProfile
 import com.limitless.nfc.system.LimitlessConfigProvider
+import com.limitless.nfc.util.LimitlessLog
 import com.limitless.nfc.xposed.LimitlessNfcModule
 
 /**
@@ -35,6 +35,7 @@ object NfcControllerManager {
         val blob = NciTlvCompiler.compileBinaryConfig(profile, enabled = true)
         val b64 = Base64.encodeToString(blob, Base64.NO_WRAP)
         LimitlessConfigProvider.writeConfigBase64(context, b64)
+        LimitlessLog.i(TAG, "Applied profile '${profile.name}' (${blob.size}B LNFC blob)")
 
         // 若启用 NFC-F，同时向系统注册 HCE-F 路由，以便阶段 2 块请求能够转发到 LimitlessNfcFService
         if (profile.nfcF.enabled) {
@@ -77,7 +78,7 @@ object NfcControllerManager {
         if (host != null) {
             runCatching { emu.enableService(host, component) }
         }
-        Log.i(TAG, "HCE-F sync: idmOk=$idmOk scOk=$scOk sc=$sc")
+        LimitlessLog.i(TAG, "HCE-F sync: idmOk=$idmOk scOk=$scOk sc=$sc")
     }
 
     private fun clearAndroid15DiscoveryOverride(host: Activity?) {
@@ -92,8 +93,20 @@ object NfcControllerManager {
         } else {
             LimitlessNfcModule.ACTION_CONFIG_UPDATED
         }
+        LimitlessLog.i(TAG, "Broadcasting $action to NFC service (forceReapply=$forceReapply)")
         runCatching {
             context.sendBroadcast(Intent(action).setPackage("com.android.nfc"))
+        }.onFailure { e ->
+            LimitlessLog.w(TAG, "Broadcast to com.android.nfc failed", e)
+        }
+        val hasMiuiNfc = runCatching {
+            context.packageManager.getPackageInfo("com.miui.nfc", 0)
+            true
+        }.getOrDefault(false)
+        if (hasMiuiNfc) {
+            runCatching {
+                context.sendBroadcast(Intent(action).setPackage("com.miui.nfc"))
+            }
         }
     }
 }

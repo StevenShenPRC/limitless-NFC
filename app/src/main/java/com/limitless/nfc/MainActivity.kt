@@ -7,8 +7,13 @@ import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -46,6 +51,17 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private var pendingEditFromTag: ((NfcCardProfile) -> Unit)? = null
+    private var readerDialogSuspended = false
+
+    fun setReaderDialogSuspended(suspended: Boolean) {
+        readerDialogSuspended = suspended
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(this) }.getOrNull() ?: return
+        if (suspended) {
+            runCatching { adapter.disableForegroundDispatch(this) }
+        } else {
+            enableForegroundTagDispatch()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +93,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enableForegroundTagDispatch() {
+        if (readerDialogSuspended) return
         val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
         val intent = Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
@@ -119,7 +136,21 @@ private fun LimitlessMainScaffold(
     val frameEvents by viewModel.frameEvents.collectAsState()
     val logLevel by viewModel.logLevel.collectAsState()
     val blockOemPopup by viewModel.blockOemPopup.collectAsState()
+    val preDiscoverInject by viewModel.preDiscoverInject.collectAsState()
+    val routingRewrite by viewModel.routingRewrite.collectAsState()
+    val nativeLogs by viewModel.nativeLogs.collectAsState()
+    val xposedTrace by viewModel.xposedTrace.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
+
+    val exportLogsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        uri?.let { viewModel.exportDebugLogs(it) }
+    }
+    val launchDebugExport = {
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        exportLogsLauncher.launch("limitless_nfc_debug_$ts.zip")
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var editingProfile by remember { mutableStateOf<NfcCardProfile?>(null) }
@@ -175,11 +206,13 @@ private fun LimitlessMainScaffold(
             if (currentEdit != null) {
                 CardEditorScreen(
                     initialProfile = currentEdit,
+                    activity = activity,
                     onSave = { updated, activateNow ->
                         viewModel.upsertProfile(updated, activateImmediately = activateNow, host = activity)
                         editingProfile = null
                     },
-                    onCancel = { editingProfile = null }
+                    onCancel = { editingProfile = null },
+                    onReaderModeActiveChange = { active -> activity.setReaderDialogSuspended(active) }
                 )
             } else {
                 when (selectedTab) {
@@ -197,7 +230,8 @@ private fun LimitlessMainScaffold(
                         onDuplicate = { viewModel.upsertProfile(it, false, activity) },
                         onAddPreset = { editingProfile = it },
                         onExportJson = { viewModel.exportAllJson() },
-                        onImportJson = { viewModel.importJson(it) }
+                        onImportJson = { viewModel.importJson(it) },
+                        onReaderModeActiveChange = { active -> activity.setReaderDialogSuspended(active) }
                     )
                     1 -> DiagnosticsScreen(
                         frameworkStatus = frameworkStatus,
@@ -207,16 +241,24 @@ private fun LimitlessMainScaffold(
                         diagSnapshot = diagSnapshot,
                         hotReloadReady = hotReloadReady,
                         probeResult = probeResult,
+                        nativeLogs = nativeLogs,
+                        xposedTrace = xposedTrace,
                         frameEvents = frameEvents,
                         onForceReapply = { viewModel.forceReapply(activity) },
                         onProbeHook = { viewModel.probeHook() },
-                        onRestartNfc = { viewModel.restartNfcWithRoot(activity) }
+                        onRestartNfc = { viewModel.restartNfcWithRoot(activity) },
+                        onExportDebugLogs = launchDebugExport
                     )
                     else -> ToolsScreen(
                         logLevel = logLevel,
                         blockOemPopup = blockOemPopup,
+                        preDiscoverInject = preDiscoverInject,
+                        routingRewrite = routingRewrite,
                         onChangeLogLevel = { viewModel.updateLogLevel(it) },
-                        onChangeBlockOemPopup = { viewModel.updateBlockOemPopup(it) }
+                        onChangeBlockOemPopup = { viewModel.updateBlockOemPopup(it) },
+                        onChangePreDiscoverInject = { viewModel.updatePreDiscoverInject(it) },
+                        onChangeRoutingRewrite = { viewModel.updateRoutingRewrite(it) },
+                        onExportDebugLogs = launchDebugExport
                     )
                 }
             }

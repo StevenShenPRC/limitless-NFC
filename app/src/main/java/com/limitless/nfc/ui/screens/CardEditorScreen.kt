@@ -1,5 +1,6 @@
 package com.limitless.nfc.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,18 +49,22 @@ import com.limitless.nfc.protocol.SakSpec
 import com.limitless.nfc.protocol.Severity
 import com.limitless.nfc.protocol.T3tIdentifierSlot
 import com.limitless.nfc.protocol.UidSpec
+import com.limitless.nfc.ui.components.PhysicalCardReadDialog
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CardEditorScreen(
     initialProfile: NfcCardProfile,
+    activity: Activity? = null,
     onSave: (NfcCardProfile, Boolean) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onReaderModeActiveChange: (Boolean) -> Unit = {}
 ) {
     var profile by remember(initialProfile.id) { mutableStateOf(initialProfile) }
     var showMfgPicker by remember { mutableStateOf(false) }
     var showRawAtsDialog by remember { mutableStateOf(false) }
+    var showReadDialog by remember { mutableStateOf(false) }
     var rawAtsInput by remember { mutableStateOf(profile.nfcA.ats.toAtsHex()) }
 
     val validation = remember(profile) { profile.validate() }
@@ -70,13 +76,15 @@ fun CardEditorScreen(
     ) {
         item {
             Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("全规范卡片参数编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(onClick = { showReadDialog = true }) {
+                        Text("读取已有卡片")
+                    }
                     OutlinedButton(onClick = onCancel) { Text("返回") }
                     Button(
                         enabled = validation.isValid,
@@ -692,7 +700,81 @@ fun CardEditorScreen(
             }
         }
 
+        val dump = profile.memoryDump
+        if (dump != null && dump.hasContent()) {
+            item {
+                SectionCard("物理卡内存与扇区转储 (${dump.techSummary})") {
+                    if (dump.ndefSummary.isNotBlank()) {
+                        Text("NDEF:\n${dump.ndefSummary}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (dump.mifareSectors.isNotEmpty()) {
+                        Text(
+                            "MIFARE Classic 扇区: ${dump.unlockedSectorCount}/${dump.mifareSectors.size} 已解锁",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        dump.mifareSectors.forEach { sec ->
+                            Text(
+                                text = if (sec.unlocked) {
+                                    "S%02d [Key%s:%s] ${sec.blocksHex.joinToString(" | ")}".format(
+                                        sec.sectorIndex, sec.keyTypeUsed ?: "?", sec.keyHexUsed ?: ""
+                                    )
+                                } else {
+                                    "S%02d [${sec.note}]".format(sec.sectorIndex)
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    if (dump.pagesHex.isNotEmpty()) {
+                        Text(
+                            "Ultralight/NTAG (${dump.pagesHex.size} 页):\n" + dump.pagesHex.joinToString("\n"),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (dump.felicaSpadHex.isNotEmpty() || dump.felicaSysBlocksHex.isNotEmpty()) {
+                        Text(
+                            "FeliCa 块:\n" + (dump.felicaSysBlocksHex.entries.map { "${it.key}: ${it.value}" } + dump.felicaSpadHex).joinToString("\n"),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (dump.iso15693BlocksHex.isNotEmpty()) {
+                        Text(
+                            "ISO 15693 (${dump.iso15693BlocksHex.size} 块):\n" + dump.iso15693BlocksHex.joinToString("\n"),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (dump.warnings.isNotEmpty()) {
+                        Text(dump.warnings.joinToString("\n"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedButton(onClick = { profile = profile.copy(memoryDump = null) }) {
+                        Text("清除转储数据")
+                    }
+                }
+            }
+        }
+
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    if (showReadDialog) {
+        PhysicalCardReadDialog(
+            activity = activity,
+            onDismiss = { showReadDialog = false },
+            onImportProfile = { imported ->
+                val keepName = profile.name.isNotBlank() && profile.name != "新建全自定义卡片"
+                profile = imported.copy(
+                    id = profile.id,
+                    name = if (keepName) profile.name else imported.name
+                )
+                rawAtsInput = profile.nfcA.ats.toAtsHex()
+            },
+            onReaderModeActiveChange = onReaderModeActiveChange
+        )
     }
 
     if (showMfgPicker) {

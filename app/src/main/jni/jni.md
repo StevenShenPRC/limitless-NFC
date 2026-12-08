@@ -10,4 +10,5 @@
 - `CMakeLists.txt`: 编译 `limitless_nci` 共享库（链接 `shadowhook::shadowhook` 与 `log`）。
 - `elf_lookup.h` / `elf_lookup.c`: 跨 Linker Namespace 内存 ELF 符号查找器（解析 `PT_DYNAMIC` + GNU/SysV 哈希表，参考并改进自 KonamikU）。
 - `tlv_engine.h` / `tlv_engine.c`: 纯 C11 无 Android 依赖的 `"LNFC"` v1 二进制配置解析、TLV 边界验证与变长重写（含 `0xA0 xx` 2B 扩展 Tag 消歧）、NCI 2.0 18B `0x40..0x4F` 内嵌 PMm 替换、分片主动配置包构建 (`lnfc_build_inject_chunks` / `lnfc_split_tlv_stream`)、Discovery 策略过滤与 Listen Mode 路由重写。
-- `bridge.c`: ShadowHook 安装管理、`dl_init` 延迟链接监控、5 个目标符号钩子代理与 JNI 显式注册接口。
+- ~~`bridge.c`: ShadowHook 安装管理、`dl_init` 延迟链接监控、5 个目标符号钩子代理与 JNI 显式注册接口。~~
+- `bridge.c`: ShadowHook 安装管理、`dl_init` 延迟链接监控、4 个稳定目标符号钩子代理（移除存在厂商 ABI 差异的 `nci_snd_core_set_config`）、堆分配 + `pthread_rwlock_t` 保护避免 `NFC_TASK` 栈溢出、4KB 环形日志缓存及 `nativeSetFeatureFlags` / `nativeGetNativeLogs` JNI 注册接口。

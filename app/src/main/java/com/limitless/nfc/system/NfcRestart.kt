@@ -2,7 +2,7 @@ package com.limitless.nfc.system
 
 import android.content.Context
 import android.nfc.NfcAdapter
-import android.util.Log
+import com.limitless.nfc.util.LimitlessLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -23,20 +23,21 @@ object NfcRestart {
     )
 
     fun getNfcPid(): Int? = runCatching {
-        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pgrep -f com.android.nfc"))
+        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pidof com.android.nfc || pgrep -x com.android.nfc"))
         val out = proc.inputStream.bufferedReader().readText().trim()
         proc.waitFor()
-        out.lines().firstOrNull { it.isNotBlank() }?.trim()?.toIntOrNull()
+        out.split(Regex("\\s+")).firstOrNull { it.isNotBlank() }?.toIntOrNull()
     }.getOrNull()
 
     suspend fun restartNfcService(context: Context): RestartResult = withContext(Dispatchers.IO) {
         val oldPid = getNfcPid()
-        runCatching { Runtime.getRuntime().exec(arrayOf("su", "-c", "pkill -f com.android.nfc")).waitFor() }
+        LimitlessLog.i(TAG, "Starting Root NFC restart, oldPid=$oldPid")
+        runSu("killall com.android.nfc 2>/dev/null || pkill -x com.android.nfc 2>/dev/null")
         delay(500)
-        runCatching { Runtime.getRuntime().exec(arrayOf("su", "-c", "svc nfc disable")).waitFor() }
+        runSu("svc nfc disable")
         delay(500)
-        runCatching { Runtime.getRuntime().exec(arrayOf("su", "-c", "svc nfc enable")).waitFor() }
-        delay(600)
+        runSu("svc nfc enable")
+        delay(700)
 
         val cleared = clearNfcBinderCaches()
         var ready = false
@@ -49,7 +50,18 @@ object NfcRestart {
             delay(400)
         }
         val newPid = getNfcPid()
+        LimitlessLog.i(TAG, "Finished Root NFC restart: $oldPid -> $newPid, ready=$ready, cacheCleared=$cleared")
         RestartResult(oldPid, newPid, ready, cleared)
+    }
+
+    private fun runSu(cmd: String) {
+        runCatching {
+            val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+            val exit = proc.waitFor()
+            LimitlessLog.d(TAG, "su cmd [$cmd] exit=$exit")
+        }.onFailure { e ->
+            LimitlessLog.w(TAG, "su cmd [$cmd] failed", e)
+        }
     }
 
     fun clearNfcBinderCaches(): Boolean {
@@ -61,7 +73,7 @@ object NfcRestart {
                 val f = Class.forName(cls).getDeclaredField(fieldName).apply { isAccessible = true }
                 (f.get(null) as? MutableMap<*, *>)?.clear()
                 cleared = true
-            }.onFailure { Log.w(TAG, "clearMap $cls.$fieldName: ${it.message}") }
+            }.onFailure { LimitlessLog.w(TAG, "clearMap $cls.$fieldName failed", it) }
         }
 
         fun clearStatic(cls: String, fieldName: String) {
@@ -69,7 +81,7 @@ object NfcRestart {
                 val f = Class.forName(cls).getDeclaredField(fieldName).apply { isAccessible = true }
                 f.set(null, null)
                 cleared = true
-            }.onFailure { Log.w(TAG, "clearStatic $cls.$fieldName: ${it.message}") }
+            }.onFailure { LimitlessLog.w(TAG, "clearStatic $cls.$fieldName failed", it) }
         }
 
         clearMap("android.nfc.cardemulation.NfcFCardEmulation", "sCardEmus")

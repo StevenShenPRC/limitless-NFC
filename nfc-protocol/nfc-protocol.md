@@ -11,6 +11,7 @@
 - `NfcBTypeSpec.kt`: NFC-B (`ISO/IEC 14443-3B/4B`) `NfcBSpec`（PUPI/AppData/SENSB_INFO/SFGI/FWI_ADC_FO/BitRate/ATTRIB H_INFO_RSP 与 12B ATQB 预览）。
 - `NfcFTypeSpec.kt`: NFC-F (`JIS X 6319-4 / FeliCa`) `NfcFSpec`（1..16 T3T 槽位、任意 System Code、IDm、PMm、NCI 1.0/2.0 双模式及 FeliCa 块映射）。
 - `NfcOtherSpecs.kt`: NFC-DEP (`ISO/IEC 18092`)、NFC-V (`ISO/IEC 15693`)、RF 发现策略、路由策略与原始 TLV 覆写模型。
-- `NfcCardProfile.kt`: 统一可序列化卡片模型、APDU 应答规则与全量参数校验引擎。
+- `NfcCardProfile.kt`: 统一可序列化卡片模型、APDU 应答规则与全量参数校验引擎（新增可选 `memoryDump: CardMemoryDump?` 持久化物理卡读取结果）。
+- `CardMemoryDump.kt`: 物理 NFC 卡片扇区/页/SPAD/15693 内存转储模型及 `MifareKeyParser`（支持 `A:`/`B:` 前缀及常用默认字典解析）。
 - `NciTlvCompiler.kt`: 编译 `"LNFC"` v1 二进制配置包、分片 `CORE_SET_CONFIG_CMD` TLV、并提供与 C 端完全一致的 Kotlin TLV 重写参考实现。
 - `CardPresets.kt`: 12+ 符合规范的常见卡种预设库。

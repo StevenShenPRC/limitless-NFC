@@ -2,6 +2,7 @@ package com.limitless.nfc.ui.viewmodel
 
 import android.app.Activity
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.limitless.nfc.data.ProfileRepository
@@ -10,7 +11,8 @@ import com.limitless.nfc.nfc.NfcDiagStore
 import com.limitless.nfc.protocol.NfcCardProfile
 import com.limitless.nfc.system.LimitlessConfigProvider
 import com.limitless.nfc.system.NfcRestart
-import com.limitless.nfc.xposed.LimitlessNfcModule
+import com.limitless.nfc.util.DebugLogExporter
+import com.limitless.nfc.util.LimitlessLog
 import com.limitless.nfc.xposed.NfcHookProber
 import com.limitless.nfc.xposed.XposedState
 import kotlinx.coroutines.Dispatchers
@@ -37,12 +39,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val blockOemPopup: StateFlow<Boolean> = repo.blockOemPopupFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val preDiscoverInject: StateFlow<Boolean> = repo.preDiscoverInjectFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val routingRewrite: StateFlow<Boolean> = repo.routingRewriteFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
     val frameworkStatus = XposedState.frameworkStatusFlow
     val frameworkName = XposedState.frameworkNameFlow
     val frameworkVersion = XposedState.frameworkVersionFlow
     val hookStates = XposedState.hookStatesFlow
     val diagSnapshot = XposedState.diagSnapshotFlow
     val hotReloadReady = XposedState.hotReloadReadyFlow
+    val nativeLogs = XposedState.nativeLogsFlow
+    val xposedTrace = XposedState.xposedTraceFlow
     val frameEvents = NfcDiagStore.eventsFlow
 
     private val _statusMessage = MutableStateFlow<String?>(null)
@@ -142,6 +152,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.setBlockOemPopup(block)
             LimitlessConfigProvider.writeBlockOemPopup(getApplication(), block)
             NfcControllerManager.notifyNfcProcess(getApplication(), forceReapply = false)
+        }
+    }
+
+    fun updatePreDiscoverInject(enable: Boolean) {
+        viewModelScope.launch {
+            repo.setPreDiscoverInject(enable)
+            LimitlessConfigProvider.writePreDiscoverInject(getApplication(), enable)
+            NfcControllerManager.notifyNfcProcess(getApplication(), forceReapply = true)
+            _statusMessage.value = "前置全参主动注入：${if (enable) "已开启" else "已关闭"}"
+        }
+    }
+
+    fun updateRoutingRewrite(enable: Boolean) {
+        viewModelScope.launch {
+            repo.setRoutingRewrite(enable)
+            LimitlessConfigProvider.writeRoutingRewrite(getApplication(), enable)
+            NfcControllerManager.notifyNfcProcess(getApplication(), forceReapply = true)
+            _statusMessage.value = "Listen 路由强转 DH：${if (enable) "已开启" else "已关闭"}"
+        }
+    }
+
+    fun exportDebugLogs(uri: Uri) {
+        viewModelScope.launch {
+            _statusMessage.value = "正在采集全量诊断日志与系统 NFC 状态..."
+            val active = profiles.value.firstOrNull { it.id == activeId.value }
+            val res = DebugLogExporter.exportToUri(getApplication(), uri, active)
+            res.onSuccess { summary ->
+                val kb = (summary.totalBytes / 1024L).coerceAtLeast(1L)
+                val rootHint = if (summary.rootAvailable) "含 Root 完整 logcat & dumpsys" else "未获 Root，仅含本应用层日志"
+                _statusMessage.value = "诊断日志导出成功（${summary.entryCount} 个文件，约 ${kb}KB，$rootHint）"
+            }.onFailure { e ->
+                LimitlessLog.e("LimitlessNFC-VM", "Export logs failed", e)
+                _statusMessage.value = "诊断日志导出失败: ${e.message}"
+            }
         }
     }
 

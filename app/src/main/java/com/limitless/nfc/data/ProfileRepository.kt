@@ -25,6 +25,8 @@ class ProfileRepository(private val context: Context) {
         private val KEY_ACTIVE_ID = stringPreferencesKey("active_profile_id")
         private val KEY_LOG_LEVEL = intPreferencesKey("log_level")
         private val KEY_BLOCK_OEM_POPUP = booleanPreferencesKey("block_oem_popup")
+        private val KEY_PRE_DISCOVER_INJECT = booleanPreferencesKey("pre_discover_inject")
+        private val KEY_ROUTING_REWRITE = booleanPreferencesKey("routing_rewrite")
 
         val json = Json {
             prettyPrint = true
@@ -55,6 +57,14 @@ class ProfileRepository(private val context: Context) {
         prefs[KEY_BLOCK_OEM_POPUP] ?: true
     }
 
+    val preDiscoverInjectFlow: Flow<Boolean> = context.limitlessDataStore.data.map { prefs ->
+        prefs[KEY_PRE_DISCOVER_INJECT] ?: true
+    }
+
+    val routingRewriteFlow: Flow<Boolean> = context.limitlessDataStore.data.map { prefs ->
+        prefs[KEY_ROUTING_REWRITE] ?: true
+    }
+
     suspend fun saveProfiles(list: List<NfcCardProfile>) {
         val encoded = json.encodeToString(list)
         context.limitlessDataStore.edit { prefs ->
@@ -77,6 +87,18 @@ class ProfileRepository(private val context: Context) {
     suspend fun setBlockOemPopup(block: Boolean) {
         context.limitlessDataStore.edit { prefs ->
             prefs[KEY_BLOCK_OEM_POPUP] = block
+        }
+    }
+
+    suspend fun setPreDiscoverInject(enable: Boolean) {
+        context.limitlessDataStore.edit { prefs ->
+            prefs[KEY_PRE_DISCOVER_INJECT] = enable
+        }
+    }
+
+    suspend fun setRoutingRewrite(enable: Boolean) {
+        context.limitlessDataStore.edit { prefs ->
+            prefs[KEY_ROUTING_REWRITE] = enable
         }
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.limitless.nfc.BuildConfig
 import com.limitless.nfc.nfc.FrameTraceEvent
 import com.limitless.nfc.nfc.NfcDiagStore
 import com.limitless.nfc.xposed.FrameworkStatus
@@ -32,7 +33,6 @@ import com.limitless.nfc.xposed.LimitlessNfcModule
 private val HOOK_LABELS = listOf(
     "nfa_dm_check_set_config (NFA TLV 主拦截)",
     "NFC_SetConfig (NCI 核心拦截 & 主动注入)",
-    "nci_snd_core_set_config (备用推送通道)",
     "nci_snd_discover_cmd (主动全参下发 & 发现过滤)",
     "nci_snd_set_routing_cmd (Listen 路由 SE 绕过)"
 )
@@ -47,10 +47,13 @@ fun DiagnosticsScreen(
     diagSnapshot: String,
     hotReloadReady: Boolean,
     probeResult: Boolean?,
+    nativeLogs: String,
+    xposedTrace: String,
     frameEvents: List<FrameTraceEvent>,
     onForceReapply: () -> Unit,
     onProbeHook: () -> Unit,
-    onRestartNfc: () -> Unit
+    onRestartNfc: () -> Unit,
+    onExportDebugLogs: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -70,6 +73,9 @@ fun DiagnosticsScreen(
                         Button(onClick = onForceReapply) { Text("免重启热重载") }
                         FilledTonalButton(onClick = onProbeHook) { Text("探针检测钩子") }
                         OutlinedButton(onClick = onRestartNfc) { Text("Root 重启 NFC") }
+                        if (BuildConfig.DEBUG) {
+                            OutlinedButton(onClick = onExportDebugLogs) { Text("导出诊断日志 (Debug)") }
+                        }
                     }
                 }
             }
@@ -78,7 +84,7 @@ fun DiagnosticsScreen(
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Native C 5 路 NCI 符号钩子", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Native C 4 路 NCI 符号钩子", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     HOOK_LABELS.forEachIndexed { idx, label ->
                         val st = hookStates.getOrElse(idx) { LimitlessNfcModule.HookState.NOT_ATTEMPTED }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -109,6 +115,38 @@ fun DiagnosticsScreen(
                     Text(
                         text = diagSnapshot.ifBlank { "尚未收到 com.android.nfc 上报快照" },
                         style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Native C 环形日志 (ShadowHook / NCI)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = nativeLogs.ifBlank { "尚无 Native C 日志（触发 NCI 配置或热重载后显示）" },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Xposed 模块进程跟踪 (com.android.nfc)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = xposedTrace.ifBlank { "尚未收到 com.android.nfc Xposed 跟踪日志" },
+                        style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace
                     )
                 }
